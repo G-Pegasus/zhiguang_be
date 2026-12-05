@@ -337,7 +337,9 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         }
 
         if (!idVals.isEmpty()) {
-            redis.opsForList().leftPushAll(idsKey, idVals);
+            // 先清理旧列表再尾插，避免顺序倒置及部分片段缺失回源时重复追加 ID
+            redis.delete(idsKey);
+            redis.opsForList().rightPushAll(idsKey, idVals);
             redis.expire(idsKey, frTtl);
             // 软缓存 hasMore：仅在满页时缓存 true，TTL 很短
             if (idVals.size() == size && hasMore) {
