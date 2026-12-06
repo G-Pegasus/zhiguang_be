@@ -136,6 +136,11 @@ public class CounterServiceImpl implements CounterService {
      */
     @Override
     public Map<String, Long> getCounts(String entityType, String entityId, List<String> metrics) {
+        // 空指标不触发重建，避免把空列表当成“全 0 快照”写回
+        if (metrics == null || metrics.isEmpty()) {
+            return Map.of();
+        }
+
         String sdsKey = CounterKeys.sdsKey(entityType, entityId);
         int expectedLen = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
         // SDS 固定结构：按大端 32 位编码
@@ -180,14 +185,16 @@ public class CounterServiceImpl implements CounterService {
                 // 依据位图分片统计真实计数（仅由持锁者执行重建）
                 byte[] newSds = new byte[expectedLen];
                 List<String> rebuildFields = new ArrayList<>();
-                for (String m : metrics) {
+                Map<String, Long> rebuilt = new LinkedHashMap<>();
+                // 重建必须覆盖所有支持指标，避免未请求槽位保持 0 后被永久跳过
+                for (String m : CounterSchema.SUPPORTED_METRICS) {
                     Integer idx = CounterSchema.NAME_TO_IDX.get(m);
                     if (idx == null) {
                         continue;
                     }
                     long sum = bitCountShardsPipelined(m, entityType, entityId);
                     writeInt32BE(newSds, idx * CounterSchema.FIELD_SIZE, sum);
-                    result.put(m, sum);
+                    rebuilt.put(m, sum);
                     rebuildFields.add(String.valueOf(idx));
                 }
                 // 回写SDS并清理聚合桶，避免重复加算
@@ -196,6 +203,11 @@ public class CounterServiceImpl implements CounterService {
                     String aggKey = CounterKeys.aggKey(entityType, entityId);
                     redis.opsForHash().delete(aggKey, rebuildFields.toArray());
                 }
+                // 只返回请求的指标，快照已包含全部指标
+                for (String m : metrics) {
+                    result.put(m, rebuilt.getOrDefault(m, 0L));
+                }
+
                 resetBackoff(entityType, entityId);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
