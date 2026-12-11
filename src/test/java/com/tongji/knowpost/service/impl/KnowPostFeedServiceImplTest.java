@@ -18,6 +18,7 @@ import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -33,7 +34,6 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -98,11 +98,18 @@ class KnowPostFeedServiceImplTest {
             return removed;
         });
 
-        lenient().when(listOps.rightPushAll(anyString(), anyCollection())).thenAnswer(inv -> {
-            String key = inv.getArgument(0);
-            Collection<String> vals = inv.getArgument(1);
-            List<String> list = redisLists.computeIfAbsent(key, k -> new ArrayList<>());
-            list.addAll(vals);
+        lenient().when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(inv -> {
+            List<String> keys = inv.getArgument(1);
+            Object[] args = inv.getArgument(2);
+            String key = keys.get(0);
+            redisLists.remove(key);
+            List<String> list = new ArrayList<>();
+            for (int i = 1; i < args.length; i++) {
+                list.add((String) args[i]);
+            }
+            if (!list.isEmpty()) {
+                redisLists.put(key, list);
+            }
             return (long) list.size();
         });
 
@@ -152,8 +159,7 @@ class KnowPostFeedServiceImplTest {
         assertThat(first.items()).extracting(FeedItemResponse::id)
                 .containsExactly("300", "200", "100");
 
-        verify(listOps, never()).leftPushAll(anyString(), anyCollection());
-        verify(listOps, times(1)).rightPushAll(anyString(), anyCollection());
+        verify(redis, times(1)).execute(any(RedisScript.class), anyList(), any(Object[].class));
 
         // 清空 L1 本地缓存，强制下一次请求走 L2 Redis 片段缓存组装
         feedPublicCache.invalidateAll();
@@ -186,8 +192,24 @@ class KnowPostFeedServiceImplTest {
         assertThat(rebuilt.items()).extracting(FeedItemResponse::id)
                 .containsExactly("300", "200", "100");
         assertThat(redisLists.get(idsKey)).containsExactly("300", "200", "100");
-        verify(redis, times(2)).delete(idsKey);
+        verify(redis, times(2)).execute(any(RedisScript.class), anyList(), any(Object[].class));
         verify(mapper, times(2)).listFeedPublic(21, 0);
+    }
+
+    @Test
+    void emptyDatabaseResultRemovesStaleIdsAndHasMore() {
+        long hourSlot = System.currentTimeMillis() / 3600000L;
+        String idsKey = "feed:public:ids:20:" + hourSlot + ":1";
+        String hasMoreKey = idsKey + ":hasMore";
+        redisLists.put(idsKey, List.of("200"));
+        redisValues.put(hasMoreKey, "1");
+        when(mapper.listFeedPublic(21, 0)).thenReturn(List.of());
+
+        FeedPageResponse empty = service.getPublicFeed(1, 20, null);
+
+        assertThat(empty.items()).isEmpty();
+        assertThat(redisLists).doesNotContainKey(idsKey);
+        assertThat(redisValues.get(hasMoreKey)).isEqualTo("0");
     }
 
     private KnowPostFeedRow sampleRow(long id, String title) {

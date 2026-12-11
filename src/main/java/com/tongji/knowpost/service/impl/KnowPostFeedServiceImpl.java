@@ -12,7 +12,9 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +37,7 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
     private final Cache<String, FeedPageResponse> feedPublicCache;
     private final Cache<String, FeedPageResponse> feedMineCache;
     private final HotKeyDetector hotKey;
+    private final DefaultRedisScript<Long> replaceIdsScript;
     private static final Logger log = LoggerFactory.getLogger(KnowPostFeedServiceImpl.class);
     private static final int LAYOUT_VER = 1;
     private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
@@ -66,6 +69,9 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         this.feedPublicCache = feedPublicCache;
         this.feedMineCache = feedMineCache;
         this.hotKey = hotKey;
+        this.replaceIdsScript = new DefaultRedisScript<>();
+        this.replaceIdsScript.setLocation(new ClassPathResource("redis/replace-feed-ids.lua"));
+        this.replaceIdsScript.setResultType(Long.class);
     }
 
     /**
@@ -336,17 +342,18 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
             idVals.add(String.valueOf(r.getId()));
         }
 
-        if (!idVals.isEmpty()) {
-            // 先清理旧列表再尾插，避免顺序倒置及部分片段缺失回源时重复追加 ID
-            redis.delete(idsKey);
-            redis.opsForList().rightPushAll(idsKey, idVals);
-            redis.expire(idsKey, frTtl);
-            // 软缓存 hasMore：仅在满页时缓存 true，TTL 很短
-            if (idVals.size() == size && hasMore) {
-                redis.opsForValue().set(hasMoreKey, "1", Duration.ofSeconds(10 + ThreadLocalRandom.current().nextInt(11)));
-            } else {
-                redis.opsForValue().set(hasMoreKey, hasMore ? "1" : "0", Duration.ofSeconds(10));
-            }
+        // 原子替换 ID 列表：并发回源时不会重复追加，也不会暴露删除与重写之间的空窗。
+        // 即使结果为空也先删除旧列表，避免旧 ID 残留。
+        List<Object> args = new ArrayList<>(idVals.size() + 1);
+        args.add(String.valueOf(frTtl.toMillis()));
+        args.addAll(idVals);
+        redis.execute(replaceIdsScript, List.of(idsKey), args.toArray());
+
+        // hasMore 是短 TTL 软缓存，即使本次结果为空也要覆盖旧值。
+        if (idVals.size() == size && hasMore) {
+            redis.opsForValue().set(hasMoreKey, "1", Duration.ofSeconds(10 + ThreadLocalRandom.current().nextInt(11)));
+        } else {
+            redis.opsForValue().set(hasMoreKey, hasMore ? "1" : "0", Duration.ofSeconds(10));
         }
 
         // 页面键集合索引，用于按页面维度批量失效与清理（即使没有 Redis 整页缓存，依然保留反向索引用于本地缓存通知或其他用途）
