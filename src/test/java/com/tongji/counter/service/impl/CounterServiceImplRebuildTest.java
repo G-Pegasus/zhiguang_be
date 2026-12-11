@@ -107,6 +107,14 @@ class CounterServiceImplRebuildTest {
         assertThat(redis.hasKey(CounterKeys.sdsKey("knowpost", ENTITY))).isFalse();
     }
 
+    @Test
+    void unsupportedMetricsMustNotTriggerRebuild() {
+        redis.delete(CounterKeys.sdsKey("knowpost", ENTITY));
+
+        assertThat(service.getCounts("knowpost", ENTITY, List.of("unknown"))).isEmpty();
+        assertThat(redis.hasKey(CounterKeys.sdsKey("knowpost", ENTITY))).isFalse();
+    }
+
     private void setBit(String metric, long userId) {
         String key = CounterKeys.bitmapKey(metric, "knowpost", ENTITY, userId / 32768);
         redis.opsForValue().setBit(key, userId % 32768, true);

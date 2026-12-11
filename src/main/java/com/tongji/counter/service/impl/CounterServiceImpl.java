@@ -136,8 +136,15 @@ public class CounterServiceImpl implements CounterService {
      */
     @Override
     public Map<String, Long> getCounts(String entityType, String entityId, List<String> metrics) {
-        // 空指标不触发重建，避免把空列表当成“全 0 快照”写回
+        // 只处理受支持的指标；空请求或未知指标不应触发 Redis 重建。
         if (metrics == null || metrics.isEmpty()) {
+            return Map.of();
+        }
+        metrics = metrics.stream()
+                .filter(CounterSchema.SUPPORTED_METRICS::contains)
+                .distinct()
+                .toList();
+        if (metrics.isEmpty()) {
             return Map.of();
         }
 
