@@ -116,7 +116,8 @@ public class RelationServiceImpl implements RelationService {
         if (updated > 0) {
             try {
                 Long outId = ThreadLocalRandom.current().nextLong(Long.MAX_VALUE);
-                String payload = objectMapper.writeValueAsString(new RelationEvent("FollowCanceled", fromUserId, toUserId, null));
+                // 携带唯一事件 ID，避免 10 分钟去重窗口内再次取关时 key 冲突被误拦截
+                String payload = objectMapper.writeValueAsString(new RelationEvent("FollowCanceled", fromUserId, toUserId, outId));
                 outboxMapper.insert(outId, "following", null, "FollowCanceled", payload);
             } catch (Exception ignored) {}
             return true;
