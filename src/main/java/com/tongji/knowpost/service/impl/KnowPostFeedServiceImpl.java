@@ -186,6 +186,21 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         }
     }
 
+    @Override
+    public FeedPageResponse getFollowingFeed(long userId, int page, int size) {
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        int safePage = Math.max(page, 1);
+        long offset = (long) (safePage - 1) * safeSize;
+
+        // 每次按当前关注关系和知文可见性查询，避免复用跨用户共享的公共页面缓存。
+        List<KnowPostFeedRow> rows = mapper.listFeedFollowing(userId, safeSize + 1, offset);
+        boolean hasMore = rows.size() > safeSize;
+        if (hasMore) {
+            rows = rows.subList(0, safeSize);
+        }
+        return new FeedPageResponse(mapRowsToItems(rows, userId, false), safePage, safeSize, hasMore);
+    }
+
     /**
      * 记录单个内容条目的热度，并尝试延长其相关片段缓存的 TTL。
      * @param itemId 内容 ID

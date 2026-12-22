@@ -92,19 +92,22 @@
         WHERE id = #{id} AND creator_id = #{creatorId}
     </update>
 
-    <!-- 首页 Feed 列表查询（公开可见 + 已发布），置顶优先，其次按发布时间倒序 -->
+    <sql id="feedColumns">
+        p.id,
+        p.title,
+        p.description,
+        p.tags,
+        p.img_urls AS imgUrls,
+        u.avatar AS authorAvatar,
+        u.nickname AS authorNickname,
+        u.tags_json AS authorTagJson,
+        p.publish_time AS publishTime,
+        p.is_top AS isTop
+    </sql>
+
+    <!-- 首页 Feed 列表查询（公开可见 + 已发布），按发布时间倒序 -->
     <select id="listFeedPublic" resultType="com.tongji.knowpost.model.KnowPostFeedRow">
-        SELECT
-            p.id,
-            p.title,
-            p.description,
-            p.tags,
-            p.img_urls AS imgUrls,
-            u.avatar AS authorAvatar,
-            u.nickname AS authorNickname,
-            u.tags_json AS authorTagJson,
-            p.publish_time AS publishTime,
-            p.is_top AS isTop
+        SELECT <include refid="feedColumns"/>
         FROM know_posts p
         JOIN users u ON p.creator_id = u.id
         WHERE p.status = 'published' AND p.visible = 'public'
@@ -112,19 +115,21 @@
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
+    <!-- 关注 Feed 仅展示当前关注作者的公开知文，同一秒发布的文章按 ID 倒序。 -->
+    <select id="listFeedFollowing" resultType="com.tongji.knowpost.model.KnowPostFeedRow">
+        SELECT <include refid="feedColumns"/>
+        FROM following f
+        JOIN know_posts p ON p.creator_id = f.to_user_id
+        JOIN users u ON u.id = p.creator_id
+        WHERE f.from_user_id = #{userId} AND f.rel_status = 1
+          AND p.status = 'published' AND p.visible = 'public'
+        ORDER BY p.publish_time DESC, p.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
     <!-- 我的知文列表查询（当前用户的已发布内容），置顶优先，其次按发布时间倒序 -->
     <select id="listMyPublished" resultType="com.tongji.knowpost.model.KnowPostFeedRow">
-        SELECT
-            p.id,
-            p.title,
-            p.description,
-            p.tags,
-            p.img_urls AS imgUrls,
-            u.avatar AS authorAvatar,
-            u.nickname AS authorNickname,
-            u.tags_json AS authorTagJson,
-            p.publish_time AS publishTime,
-            p.is_top AS isTop
+        SELECT <include refid="feedColumns"/>
         FROM know_posts p
         JOIN users u ON p.creator_id = u.id
         WHERE p.creator_id = #{creatorId} AND p.status = 'published'
