@@ -120,6 +120,16 @@ public class KnowPostController {
     }
 
     /**
+     * 当前用户关注的作者发布的公开知文，包含关注前的历史文章。
+     */
+    @GetMapping("/feed/following")
+    public FeedPageResponse followingFeed(@RequestParam(value = "page", defaultValue = "1") int page,
+                                          @RequestParam(value = "size", defaultValue = "20") int size,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        return feedService.getFollowingFeed(jwtService.extractUserId(jwt), page, size);
+    }
+
+    /**
      * 我的知文（当前用户已发布）分页查询；默认每页 20，最大 50。
      */
     @GetMapping("/mine")
