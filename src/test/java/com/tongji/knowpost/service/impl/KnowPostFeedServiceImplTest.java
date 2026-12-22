@@ -100,7 +100,7 @@ class KnowPostFeedServiceImplTest {
 
         lenient().when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(inv -> {
             List<String> keys = inv.getArgument(1);
-            Object[] args = inv.getArgument(2);
+            Object[] args = (Object[]) inv.getRawArguments()[2];
             String key = keys.get(0);
             redisLists.remove(key);
             List<String> list = new ArrayList<>();
